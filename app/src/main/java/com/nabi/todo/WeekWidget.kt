@@ -55,7 +55,7 @@ class NabiWeekWidget : AppWidgetProvider() {
             return PendingIntent.getActivity(ctx, rc, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
 
-        private fun lineOf(t: Task): String = (if (t.time.isNotEmpty()) t.time + " " else "") + t.title
+        private fun lineOf(t: Task): String = (if (t.time.isNotEmpty()) fmtTimeKo(t.time) + " " else "") + t.title
 
         private fun build(ctx: Context): RemoteViews {
             val rv = RemoteViews(ctx.packageName, R.layout.widget_week)
@@ -65,6 +65,7 @@ class NabiWeekWidget : AppWidgetProvider() {
             val end = start.plusDays(6)
             val (_, tasks) = activeTasks(ctx)
 
+            rv.setImageViewBitmap(R.id.wk_cat, CatFace.bitmap(96, Mood.level(tasks)))
             rv.setTextViewText(R.id.wk_title, "${start.monthValue}월 ${start.dayOfMonth}일 – ${end.monthValue}월 ${end.dayOfMonth}일")
             rv.setOnClickPendingIntent(R.id.wk_prev, selfPi(ctx, ACT_WK_PREV, 11))
             rv.setOnClickPendingIntent(R.id.wk_next, selfPi(ctx, ACT_WK_NEXT, 12))

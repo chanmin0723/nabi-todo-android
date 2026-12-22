@@ -22,6 +22,7 @@ data class Draft(
     val repeat: String,
     val remind: Int,
     val subs: List<Sub>,
+    val endDate: String = "",
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -89,7 +90,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun syncNudgeWatch() {
-        val want = _cals.value.map { it.cid }.toSet() - setOfNotNull(_active.value)
+        val want = _cals.value.map { it.cid }.toSet() - setOfNotNull(_active.value) - DEMO_CID
         nudgeWatch.keys.filter { it !in want }.forEach { nudgeWatch.remove(it)?.remove() }
         for (cid in want) {
             if (nudgeWatch.containsKey(cid)) continue
@@ -106,15 +107,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val demoOn: Boolean get() = _active.value == DEMO_CID
+
+    fun openDemo() {
+        if (_cals.value.none { it.cid == DEMO_CID }) _cals.value = _cals.value + CalRef(DEMO_CID, "예시 달력")
+        select(DEMO_CID)
+    }
+
+    fun closeDemo() {
+        val list = _cals.value.filter { it.cid != DEMO_CID }
+        _cals.value = list
+        val a = Store.active(ctx)
+        select(if (list.any { it.cid == a }) a else list.firstOrNull()?.cid)
+    }
+
     fun saveGroups(groups: List<Group>) {
         val cid = _active.value ?: return
         _groups.value = groups
+        if (cid == DEMO_CID) return
         Repo.saveGroups(cid, groups).addOnFailureListener { toast("그룹을 저장하지 못했어요. 연결되면 다시 시도해 주세요.") }
     }
 
     fun select(cid: String?) {
         regCal?.remove(); regTasks?.remove()
         regCal = null; regTasks = null
+        if (cid == DEMO_CID) { // 스토어 스크린샷용 예시 데이터: 저장·동기화·알람 없음
+            _active.value = cid
+            _groups.value = DemoData.groups
+            _tasks.value = DemoData.tasks()
+            _status.value = "예시 데이터예요 (저장되지 않아요)"
+            syncNudgeWatch()
+            return
+        }
         _active.value = cid
         Store.setActive(ctx, cid)
         _groups.value = DEFAULT_GROUPS
@@ -127,6 +151,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _tasks.value = Store.loadTasks(ctx, cid) // 먼저 기기 캐시를 보여 주고 서버가 오면 갱신
         NabiWidget.refresh(ctx)
         NabiWeekWidget.refresh(ctx)
+        NabiTodayWidget.refresh(ctx)
         LockScreen.update(ctx)
         _status.value = "연결 중…"
         regCal = Repo.listenCal(cid) { name, groups, exists ->
@@ -195,6 +220,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun write(cid: String, id: String, data: Map<String, Any?>) {
+        if (cid == DEMO_CID) { toast("예시 데이터는 저장되지 않아요."); return }
         Repo.patch(cid, id, data).addOnFailureListener { toast("저장에 실패했어요. 연결되면 다시 시도돼요.") }
     }
 
@@ -205,7 +231,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val t = Task(
                 id = newId(), title = d.title, note = d.note, date = d.date, time = d.time, groupId = d.groupId,
                 priority = d.priority, subs = d.subs, repeat = d.repeat, until = "", skip = emptyList(),
-                remind = d.remind, state = emptyMap(), order = order, created = System.currentTimeMillis(),
+                remind = d.remind, state = emptyMap(), order = order, created = System.currentTimeMillis(), endDate = d.endDate,
             )
             write(cid, t.id, taskToMap(t))
             return
@@ -220,12 +246,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (d.repeat != orig.repeat) p["repeat"] = d.repeat
         if (d.remind != orig.remind) p["remind"] = d.remind
         if (d.subs != orig.subs) p["subs"] = subsToList(d.subs)
+        if (d.endDate != orig.endDate) p["end"] = d.endDate
         if (p.isNotEmpty()) write(cid, orig.id, p)
     }
 
     /** 이 할 일을 하라고 상대에게 알림 보내기(할 일당 하루 한 번) */
     fun nudge(t: Task, calId: String? = null) {
         val cid = calId ?: _active.value ?: return
+        if (cid == DEMO_CID) { toast("예시 데이터에서는 콕을 보낼 수 없어요."); return }
         val day = LocalDate.now().toString()
         if (t.nudges.containsKey(day)) { toast("오늘은 이미 보낸 할 일이에요."); return }
         val rec = mapOf<String, Any?>(
@@ -260,6 +288,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(t: Task) {
         val cid = _active.value ?: return
+        if (cid == DEMO_CID) { toast("예시 데이터는 저장되지 않아요."); return }
         Repo.delete(cid, t.id).addOnFailureListener { toast("삭제에 실패했어요.") }
     }
 

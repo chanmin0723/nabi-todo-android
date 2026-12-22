@@ -12,7 +12,7 @@
         android:name=".NabiApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="나비 할 일"
+        android:label="나비 투두"
         android:supportsRtl="false"
         android:theme="@style/Theme.Nabi">
 
@@ -36,6 +36,14 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/nabi_week_widget_info" />
+        </receiver>
+        <receiver android:name=".NabiTodayWidget" android:exported="true" android:label="나비 오늘">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/nabi_today_widget_info" />
         </receiver>
         <receiver android:name=".NabiWidget" android:exported="true" android:label="나비 할 일 달력">
             <intent-filter>

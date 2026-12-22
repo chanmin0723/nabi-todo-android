@@ -30,6 +30,7 @@ data class Task(
     val order: Double,
     val created: Long,
     val nudges: Map<String, Nudge> = emptyMap(), // 날짜 -> 보낸 알림(하루 한 번)
+    val endDate: String = "",   // yyyy-MM-dd, 여러 날에 걸친 일정의 마지막 날(없으면 하루짜리)
 )
 
 data class Group(val id: String, val name: String, val color: Long, val icon: String = "cat")
@@ -73,7 +74,7 @@ fun Task.subOn(d: LocalDate, sid: String): Boolean = state[occKey(d)]?.subs?.get
 fun Task.occursOn(d: LocalDate): Boolean {
     val start = date ?: return false
     val ds = d.toString()
-    if (!isRep()) return start == ds
+    if (!isRep()) return start == ds || (endDate.isNotEmpty() && ds > start && ds <= endDate)
     if (ds < start || (until.isNotEmpty() && ds > until) || skip.contains(ds)) return false
     val a = try {
         LocalDate.parse(start)
@@ -97,7 +98,8 @@ fun Task.occursOn(d: LocalDate): Boolean {
 /** 지난 날짜의 반복 없는 미완료 일정(웹의 "기한 지난 일") */
 fun Task.isOverdue(today: LocalDate): Boolean {
     val dt = date ?: return false
-    return !isRep() && dt < today.toString() && !isDone(LocalDate.parse(dt))
+    val last = if (endDate.isNotEmpty() && endDate > dt) endDate else dt
+    return !isRep() && last < today.toString() && !isDone(LocalDate.parse(dt))
 }
 
 fun tasksOnDay(all: List<Task>, d: LocalDate): List<Task> =
@@ -155,6 +157,7 @@ fun taskFromMap(id: String, m: Map<String, Any?>): Task {
         order = numOf(m["order"], 0.0),
         created = numOf(m["created"], 0.0).toLong(),
         nudges = nudges,
+        endDate = (m["end"] as? String) ?: "",
     )
 }
 
@@ -177,6 +180,7 @@ fun taskToMap(t: Task): Map<String, Any?> = mapOf(
     "state" to t.state.mapValues { occToMap(it.value) },
     "order" to t.order,
     "created" to t.created,
+    "end" to t.endDate,
 )
 
 // ---------- 기기 안 캐시(JSON) : 알람 수신기가 앱이 꺼져 있어도 읽습니다 ----------

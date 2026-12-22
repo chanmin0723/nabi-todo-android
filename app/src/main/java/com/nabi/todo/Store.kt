@@ -25,7 +25,7 @@ object Store {
 
     fun saveCals(ctx: Context, list: List<CalRef>) {
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("cid", it.cid).put("name", it.name)) }
+        list.filter { it.cid != DEMO_CID }.forEach { arr.put(JSONObject().put("cid", it.cid).put("name", it.name)) }
         sp(ctx).edit().putString("cals", arr.toString()).apply()
     }
 
@@ -74,6 +74,9 @@ object Store {
     fun lockStatus(ctx: Context): String = sp(ctx).getString("lockStatus", "") ?: ""
     fun setLockStatus(ctx: Context, v: String) = sp(ctx).edit().putString("lockStatus", v).apply()
 
+    /** 잠금 화면 알림 카드(선택). 기본은 꺼짐: 잠금 화면은 위젯으로 보여 줘요 */
+    fun lockCard(ctx: Context): Boolean = sp(ctx).getBoolean("lockCard", false)
+    fun setLockCard(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("lockCard", v).apply()
     fun lockOn(ctx: Context): Boolean = sp(ctx).getBoolean("lockOn", true)
     fun setLockOn(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("lockOn", v).apply()
     /** 위젯이 보여 주는 달: 이번 달 기준 +- 개월 */

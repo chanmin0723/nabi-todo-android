@@ -3,7 +3,6 @@
 package com.nabi.todo
 
 import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -135,15 +134,6 @@ private fun pickDate(ctx: Context, cur: String?, onPick: (String) -> Unit) {
     DatePickerDialog(ctx, { _, y, m, day -> onPick(LocalDate.of(y, m + 1, day).toString()) }, d.year, d.monthValue - 1, d.dayOfMonth).show()
 }
 
-private fun pickTime(ctx: Context, cur: String, onPick: (String) -> Unit) {
-    val t = try {
-        LocalTime.parse(cur)
-    } catch (e: Exception) {
-        LocalTime.of(9, 0)
-    }
-    TimePickerDialog(ctx, { _, h, m -> onPick(String.format(Locale.US, "%02d:%02d", h, m)) }, t.hour, t.minute, true).show()
-}
-
 private fun fmtMinutes(m: Int) = String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
 
 @Composable
@@ -232,6 +222,7 @@ fun MainScreen(vm: MainViewModel) {
                     Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 }
+                if (tab != 3) MoodBanner(tasks)
                 if (tab == 0) {
                     MonthView(
                         tasks = shown, month = month,
@@ -310,6 +301,9 @@ fun MainScreen(vm: MainViewModel) {
     if (showSettings) {
         SettingsDialog(
             activeCal = cals.find { it.cid == active },
+            demoOn = active == DEMO_CID,
+            onDemo = { vm.openDemo(); tab = 0; showSettings = false },
+            onExitDemo = { vm.closeDemo(); showSettings = false },
             onLeave = { cid -> vm.leave(cid); showSettings = false },
             onDismiss = { showSettings = false },
         )
@@ -636,16 +630,14 @@ private fun TaskRow(
                         Spacer(Modifier.width(10.dp))
                     }
                     if (t.time.isNotEmpty()) {
-                        Text(t.time + if (t.remind >= 0) " 🔔" else "", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(fmtTimeKo(t.time) + if (t.remind >= 0) " 🔔" else "", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    if (!t.isRep() && t.endDate.isNotEmpty() && t.endDate > (t.date ?: "")) {
+                        Text("~ " + LocalDate.parse(t.endDate).format(DATE_FMT), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(10.dp))
                     }
                     if (t.isRep()) Text("↻ " + (REPEAT_LABELS.find { it.first == t.repeat }?.second ?: ""), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                t.subs.forEach { s ->
-                    Row(Modifier.clickable(enabled = !readOnly) { onSub(s.id) }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = t.subOn(d, s.id), onCheckedChange = { onSub(s.id) }, enabled = !readOnly, modifier = Modifier.size(36.dp))
-                        Text(s.t, fontSize = 14.sp)
-                    }
                 }
             }
             if (nudgeable && !done) {
@@ -695,34 +687,71 @@ private fun EditDialog(
     var groupId by remember { mutableStateOf(orig?.groupId ?: defaultGroup ?: groups.firstOrNull()?.id ?: "g1") }
     var priority by remember { mutableIntStateOf(orig?.priority ?: 0) }
     var repeat by remember { mutableStateOf(orig?.repeat ?: "none") }
-    var remind by remember { mutableIntStateOf(orig?.remind ?: -1) }
-    val subs = remember { mutableStateListOf<Sub>().also { l -> l.addAll(orig?.subs ?: emptyList()) } }
-    var newSub by remember { mutableStateOf("") }
+    var remind by remember { mutableIntStateOf(orig?.remind ?: 10) }
+    var endDate by remember { mutableStateOf(orig?.endDate ?: "") }
+    var timeManual by remember { mutableStateOf(false) }
+    var dateManual by remember { mutableStateOf(false) }
+    var autoNote by remember { mutableStateOf<String?>(null) }
+    var showTime by remember { mutableStateOf(false) }
+    var showRemindCustom by remember { mutableStateOf(false) }
     var confirmDel by remember { mutableStateOf(false) }
+
+    fun onTitle(v: String) {
+        title = v
+        autoNote = null
+        if (orig != null && orig.time.isNotEmpty()) return
+        val pw = parseKoTime(v) ?: return
+        if (!timeManual && pw.hhmm != null) {
+            time = pw.hhmm
+            autoNote = "제목에서 시간을 읽었어요: " + fmtTimeKo(pw.hhmm)
+        }
+        if (!dateManual && !laterMode && orig == null && pw.dayOffset != null) {
+            date = LocalDate.now().plusDays(pw.dayOffset.toLong()).toString()
+            autoNote = (autoNote ?: "제목에서 날짜를 읽었어요") + ""
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (orig == null) "새 할 일" else "할 일 수정", fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("할 일") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { onTitle(it) }, label = { Text("할 일") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { pickDate(ctx, date) { date = it } }, modifier = Modifier.weight(1f)) {
-                        Text(date?.let { LocalDate.parse(it).format(DATE_FMT) } ?: "날짜 없음 (나중에)", color = Ink)
+                    OutlinedButton(onClick = {
+                        pickDate(ctx, date) { date = it; dateManual = true; if (endDate.isNotEmpty() && endDate <= it) endDate = "" }
+                    }, modifier = Modifier.weight(1f)) {
+                        Text((date?.let { "시작  " + LocalDate.parse(it).format(DATE_FMT) } ?: "날짜 없음 (나중에)"), color = Ink)
                     }
-                    if (date != null) IconButton(onClick = { date = null }) { Icon(Icons.Default.Close, "날짜 지우기") }
+                    if (date != null) IconButton(onClick = { date = null; endDate = ""; dateManual = true }) { Icon(Icons.Default.Close, "날짜 지우기") }
+                }
+                if (date != null && repeat == "none") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = {
+                            pickDate(ctx, endDate.ifEmpty { date }) { p -> endDate = if (p > date!!) p else "" }
+                        }, modifier = Modifier.weight(1f)) {
+                            Text(if (endDate.isEmpty()) "종료  하루만 (종료 날짜 없음)" else "종료  " + LocalDate.parse(endDate).format(DATE_FMT), color = Ink)
+                        }
+                        if (endDate.isNotEmpty()) IconButton(onClick = { endDate = "" }) { Icon(Icons.Default.Close, "종료 날짜 지우기") }
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { pickTime(ctx, time) { time = it } }, modifier = Modifier.weight(1f)) {
-                        Text(if (time.isEmpty()) "시간 없음" else time, color = Ink)
+                    OutlinedButton(onClick = { showTime = true }, modifier = Modifier.weight(1f)) {
+                        Text(if (time.isEmpty()) "시간 없음 (눌러서 오전/오후 고르기)" else fmtTimeKo(time), color = Ink)
                     }
-                    if (time.isNotEmpty()) IconButton(onClick = { time = "" }) { Icon(Icons.Default.Close, "시간 지우기") }
+                    if (time.isNotEmpty()) IconButton(onClick = { time = ""; timeManual = true }) { Icon(Icons.Default.Close, "시간 지우기") }
                 }
+                autoNote?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary) }
                 Picker("그룹", groupId, groups.map { it.id to it.name }) { groupId = it }
                 Picker("반복", repeat, REPEAT_LABELS) { repeat = it }
-                Picker("알림", remind, REMIND_LABELS) { remind = it }
+                val remindOpts = buildList {
+                    add(-1 to "알림 없음"); add(10 to "10분 전"); add(0 to "정각"); add(30 to "30분 전"); add(60 to "1시간 전")
+                    if (remind !in listOf(-1, 10, 0, 30, 60)) add(remind to remindLabel(remind) + " (직접)")
+                    add(-2 to "직접 입력…")
+                }
+                Picker("알림", remind, remindOpts) { if (it == -2) showRemindCustom = true else remind = it }
                 if (remind >= 0 && (time.isEmpty() || date == null)) {
-                    Text("알림은 날짜와 시간을 둘 다 정해야 울려요.", fontSize = 12.sp, color = Color(0xFFD9534F))
+                    Text("날짜와 시간을 정하면 ${remindLabel(remind)}에 알람이 울려요.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text("중요도", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -731,17 +760,6 @@ private fun EditDialog(
                     }
                 }
                 OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("메모") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                Text("하위 할 일", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                subs.forEachIndexed { i, s ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(value = s.t, onValueChange = { subs[i] = s.copy(t = it) }, singleLine = true, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { subs.removeAt(i) }) { Icon(Icons.Default.Close, "삭제") }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = newSub, onValueChange = { newSub = it }, placeholder = { Text("하위 할 일 추가") }, singleLine = true, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { if (newSub.isNotBlank()) { subs.add(Sub(newId(), newSub.trim())); newSub = "" } }) { Icon(Icons.Default.Add, "추가") }
-                }
                 if (orig != null) {
                     if (orig.isRep()) {
                         OutlinedButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
@@ -756,15 +774,16 @@ private fun EditDialog(
             TextButton(
                 enabled = title.isNotBlank(),
                 onClick = {
-                    val pendingSub = newSub.trim()
-                    val finalSubs = subs.filter { it.t.isNotBlank() } + (if (pendingSub.isNotEmpty()) listOf(Sub(newId(), pendingSub)) else emptyList())
-                    onSave(Draft(title.trim(), note, date, time, groupId, priority, repeat, remind, finalSubs))
+                    val fe = if (date != null && repeat == "none" && endDate > date!!) endDate else ""
+                    onSave(Draft(title.trim(), note, date, time, groupId, priority, repeat, remind, orig?.subs ?: emptyList(), fe))
                 },
             ) { Text("저장", fontWeight = FontWeight.ExtraBold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
 
+    if (showTime) TimeDialog(time, onPick = { time = it; timeManual = true; autoNote = null; showTime = false }, onDismiss = { showTime = false })
+    if (showRemindCustom) RemindCustomDialog(if (remind > 0) remind else 10, onPick = { remind = it; showRemindCustom = false }, onDismiss = { showRemindCustom = false })
     if (confirmDel) {
         AlertDialog(
             onDismissRequest = { confirmDel = false },
@@ -820,7 +839,7 @@ private fun CreateDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
 }
 
 @Composable
-private fun SettingsDialog(activeCal: CalRef?, onLeave: (String) -> Unit, onDismiss: () -> Unit) {
+private fun SettingsDialog(activeCal: CalRef?, demoOn: Boolean, onDemo: () -> Unit, onExitDemo: () -> Unit, onLeave: (String) -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var nagOn by remember { mutableStateOf(Store.nagEnabled(ctx)) }
     var nagMin by remember { mutableIntStateOf(Store.nagMinutes(ctx)) }
@@ -830,9 +849,9 @@ private fun SettingsDialog(activeCal: CalRef?, onLeave: (String) -> Unit, onDism
     var updBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var myName by remember { mutableStateOf(Store.myName(ctx)) }
-    var lockOn by remember { mutableStateOf(Store.lockOn(ctx)) }
     var lockInfo by remember { mutableStateOf(LockScreen.diagnose(ctx)) }
-    var lockStyle by remember { mutableIntStateOf(Store.lockStyle(ctx)) }
+    var lockCard by remember { mutableStateOf(Store.lockCard(ctx)) }
+    var showNagTime by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("설정", fontWeight = FontWeight.ExtraBold) },
@@ -846,30 +865,17 @@ private fun SettingsDialog(activeCal: CalRef?, onLeave: (String) -> Unit, onDism
                 )
                 Text("할 일 옆 '👉 콕'을 누르면 같은 달력을 쓰는 상대 폰에 알림이 가요. 할 일 하나당 하루에 한 번만 보낼 수 있어요.", fontSize = 12.sp)
                 HorizontalDivider()
-                Text("잠금 화면에 할 일 표시", fontWeight = FontWeight.Bold)
+                Text("잠금 화면", fontWeight = FontWeight.Bold)
+                Text("잠금 화면에는 '나비 오늘' 위젯으로 보여 줘요. 폰 잠금 화면을 길게 눌러 편집 → 위젯 추가에서 '나비 오늘'을 골라 주세요. 폰(제조사·버전)에 따라 잠금 화면에 서드파티 위젯을 허용하지 않을 수 있어요. 그럴 땐 아래 알림 카드를 켜 보세요.", fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = lockOn, onCheckedChange = {
-                        lockOn = it; Store.setLockOn(ctx, it); LockScreen.update(ctx); lockInfo = LockScreen.diagnose(ctx)
+                    Switch(checked = lockCard, onCheckedChange = {
+                        lockCard = it; Store.setLockCard(ctx, it)
+                        scope.launch(Dispatchers.IO) { LockScreen.update(ctx); lockInfo = LockScreen.diagnose(ctx) }
                     })
                     Spacer(Modifier.width(10.dp))
-                    Text(if (lockOn) "켜짐" else "꺼짐")
+                    Text(if (lockCard) "알림 카드도 보기 (켜짐)" else "알림 카드도 보기 (꺼짐)")
                 }
-                Text("기본으로 켜져 있어요. 잠금 화면 배경을 오늘 할 일(위)과 '언젠가 할 일'(아래)이 그려진 그림으로 바꾸고, 할 일이 바뀔 때마다 새로 그려요. 줄이 많으면 위쪽 몇 개만 보여요. 끄면 기본 잠금 화면으로 되돌려요(되돌리지 못하는 폰에서는 흰 배경으로 바꿔요).", fontSize = 12.sp)
-                Text("내 폰의 잠금 화면 알림 스타일 (폰 설정 → 잠금화면 → 알림 스타일)", fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "아이콘·점", 1 to "카드").forEach { (v, label) ->
-                        FilterChip(selected = lockStyle == v, onClick = {
-                            lockStyle = v; Store.setLockStyle(ctx, v)
-                            scope.launch(Dispatchers.IO) { LockScreen.applyNow(ctx); lockInfo = LockScreen.diagnose(ctx) }
-                        }, label = { Text(label) })
-                    }
-                }
-                Text("카드를 고르면 배경은 바꾸지 않고, 할 일이 알림 카드 목록의 맨 아래에 크게 나와요. (폰 설정에서 이 앱의 알림이 허용되어 있어야 해요)", fontSize = 12.sp)
                 Text(lockInfo, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = {
-                    lockInfo = "적용 중…"
-                    scope.launch(Dispatchers.IO) { LockScreen.applyNow(ctx); lockInfo = LockScreen.diagnose(ctx) }
-                }) { Text("지금 잠금 화면에 적용", fontSize = 12.sp) }
                 HorizontalDivider()
                 Text("홈 화면 달력 위젯", fontWeight = FontWeight.Bold)
                 Text("홈 화면 빈 곳을 길게 누르기 → 위젯 → '나비 할 일 주간'(한 주의 날짜별 할 일 제목) 또는 '나비 할 일 달력'(월간)을 추가하세요. 줄을 누르면 그날 할 일이 열리고, ‹ › 로 주·달을 넘길 수 있어요.", fontSize = 12.sp)
@@ -880,11 +886,7 @@ private fun SettingsDialog(activeCal: CalRef?, onLeave: (String) -> Unit, onDism
                         nagOn = it; Store.setNagEnabled(ctx, it); Scheduler.scheduleNag(ctx)
                     })
                     Spacer(Modifier.width(10.dp))
-                    OutlinedButton(enabled = nagOn, onClick = {
-                        TimePickerDialog(ctx, { _, h, m ->
-                            nagMin = h * 60 + m; Store.setNagMinutes(ctx, nagMin); Scheduler.scheduleNag(ctx)
-                        }, nagMin / 60, nagMin % 60, true).show()
-                    }) { Text("매일 " + fmtMinutes(nagMin)) }
+                    OutlinedButton(enabled = nagOn, onClick = { showNagTime = true }) { Text("매일 " + fmtTimeKo(fmtMinutes(nagMin))) }
                 }
                 Text("그날 끝내지 못한 일과 기한이 지난 일을 한 번 알려 줘요.", fontSize = 12.sp)
                 HorizontalDivider()
@@ -932,7 +934,12 @@ private fun SettingsDialog(activeCal: CalRef?, onLeave: (String) -> Unit, onDism
                 ) { Text("지금 업데이트 확인") }
                 updStatus?.let { Text(it, fontSize = 12.sp) }
                 }
-                if (activeCal != null) {
+                HorizontalDivider()
+                Text("예시 데이터로 보기", fontWeight = FontWeight.Bold)
+                Text("스토어 스크린샷처럼 내 일정 대신 예시 일정을 보여 줘요. 저장·알람·동기화는 하지 않아요.", fontSize = 12.sp)
+                if (demoOn) OutlinedButton(onClick = onExitDemo) { Text("예시 끝내고 내 달력으로") }
+                else OutlinedButton(onClick = onDemo) { Text("예시 데이터로 보기") }
+                if (activeCal != null && activeCal.cid != DEMO_CID) {
                     HorizontalDivider()
                     Text("현재 달력: ${activeCal.name}", fontWeight = FontWeight.Bold)
                     Text("공유 코드", fontSize = 12.sp)
@@ -951,4 +958,101 @@ private fun SettingsDialog(activeCal: CalRef?, onLeave: (String) -> Unit, onDism
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("닫기", fontWeight = FontWeight.ExtraBold) } },
     )
+    if (showNagTime) TimeDialog(fmtMinutes(nagMin), onPick = {
+        val t = LocalTime.parse(it)
+        nagMin = t.hour * 60 + t.minute; Store.setNagMinutes(ctx, nagMin); Scheduler.scheduleNag(ctx); showNagTime = false
+    }, onDismiss = { showNagTime = false })
+}
+
+
+@Composable
+private fun TimeDialog(cur: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val t0 = try { LocalTime.parse(cur) } catch (e: Exception) { LocalTime.of(9, 0) }
+    var pm by remember { mutableStateOf(t0.hour >= 12) }
+    var hText by remember { mutableStateOf((if (t0.hour % 12 == 0) 12 else t0.hour % 12).toString()) }
+    var mText by remember { mutableStateOf(String.format(Locale.US, "%02d", t0.minute)) }
+    val h = hText.toIntOrNull()
+    val m = mText.toIntOrNull()
+    val ok = h != null && h in 1..12 && m != null && m in 0..59
+    val h24 = if (ok) (h!! % 12) + (if (pm) 12 else 0) else 0
+    val numKb = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("시간", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !pm, onClick = { pm = false }, label = { Text("오전", fontWeight = FontWeight.Bold) })
+                    FilterChip(selected = pm, onClick = { pm = true }, label = { Text("오후", fontWeight = FontWeight.Bold) })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = hText, onValueChange = { hText = it.filter { c -> c.isDigit() }.take(2) },
+                        singleLine = true, keyboardOptions = numKb, modifier = Modifier.width(76.dp),
+                    )
+                    Text("시", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = mText, onValueChange = { mText = it.filter { c -> c.isDigit() }.take(2) },
+                        singleLine = true, keyboardOptions = numKb, modifier = Modifier.width(76.dp),
+                    )
+                    Text("분", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (ok) fmtHm(h24, m!!) else "시는 1~12, 분은 0~59로 적어 주세요",
+                    fontSize = 13.sp, color = if (ok) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFD9534F),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ok, onClick = { onPick(String.format(Locale.US, "%02d:%02d", h24, m ?: 0)) }) {
+                Text("확인", fontWeight = FontWeight.ExtraBold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun RemindCustomDialog(initial: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    var hours by remember { mutableStateOf(initial >= 60 && initial % 60 == 0) }
+    var text by remember { mutableStateOf(if (initial <= 0) "" else if (hours) (initial / 60).toString() else initial.toString()) }
+    val n = text.toIntOrNull()
+    val minutes = if (n == null) -1 else if (hours) n * 60 else n
+    val ok = n != null && n in 1..(if (hours) 72 else 4320)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("알림 시간 직접 정하기", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = text, onValueChange = { text = it.filter { c -> c.isDigit() }.take(4) },
+                        singleLine = true, modifier = Modifier.width(96.dp),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    )
+                    FilterChip(selected = !hours, onClick = { hours = false }, label = { Text("분") })
+                    FilterChip(selected = hours, onClick = { hours = true }, label = { Text("시간") })
+                    Text("전", fontWeight = FontWeight.Bold)
+                }
+                Text(if (ok) "일정 ${remindLabel(minutes)}에 알려요" else "분은 1~4320, 시간은 1~72로 적어 주세요", fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(enabled = ok, onClick = { onPick(minutes) }) { Text("확인", fontWeight = FontWeight.ExtraBold) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun MoodBanner(tasks: List<Task>) {
+    val mood = remember(tasks, java.time.LocalDate.now()) { Mood.level(tasks) }
+    val bg = when (mood) { 0 -> Color(0xFFEFF8F1); 1 -> Color(0xFFF5F4FB); 2 -> Color(0xFFFFF4E6); 3 -> Color(0xFFFFE6E1); else -> Color(0xFFFFD6D0) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(bg, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CatFaceImage(mood, 44.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(Mood.text(mood), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Ink)
+    }
 }

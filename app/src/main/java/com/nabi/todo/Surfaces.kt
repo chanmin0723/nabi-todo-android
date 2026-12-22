@@ -33,8 +33,8 @@ internal fun activeTasks(ctx: Context): Pair<CalRef?, List<Task>> {
 
 /**
  * 잠금 화면 표시 담당 (설정에서 끌 수 있고 기본은 켜짐)
- * - 아이콘·점 스타일 폰: 잠금 화면 배경을 그림으로 바꿈(LockWallpaper)
- * - 카드 스타일 폰: 알림 카드 목록의 맨 아래에 크게 나오는 알림(배경은 바꾸지 않음)
+ * - 잠금 화면은 "오늘 할 일" 위젯으로 보여 줍니다(NabiTodayWidget).
+ * - 선택 사항: 알림 카드로도 올림(설정에서 켬, 기본 꺼짐)
  */
 object LockScreen {
     const val ID = 7_000_020
@@ -74,7 +74,7 @@ object LockScreen {
     }
 
     private fun mark(p: Int) = when { p >= 2 -> "🔴"; p == 1 -> "🟠"; else -> "🔵" }
-    private fun line(t: Task) = mark(t.priority) + " " + (if (t.time.isNotEmpty()) t.time + " " else "") + t.title
+    private fun line(t: Task) = mark(t.priority) + " " + (if (t.time.isNotEmpty()) fmtTimeKo(t.time) + " " else "") + t.title
 
     private fun build(ctx: Context, title: String, lines: List<String>, sub: String?, sortKey: String): Notification {
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
@@ -111,28 +111,17 @@ object LockScreen {
 
     /** 앱 안 어디서나 호출: 설정/스타일에 맞게 갱신 */
     fun update(ctx: Context) {
-        if (!Store.lockOn(ctx)) {
+        LockWallpaper.restoreDefault(ctx) // 예전 버전이 바꿔 둔 잠금 화면 배경이 있으면 기본으로 되돌림
+        NabiTodayWidget.refresh(ctx)
+        if (!Store.lockCard(ctx)) {
             cancelNotifs(ctx)
-            LockWallpaper.restoreDefault(ctx)
             return
         }
-        if (Store.lockStyle(ctx) == 1) {
-            LockWallpaper.restoreDefault(ctx) // 배경 방식에서 카드 방식으로 바꾼 경우 배경을 되돌림
-            try {
-                notifyNow(ctx)
-            } catch (e: Throwable) {
-                Store.setLockStatus(ctx, "오류로 표시하지 못했어요: " + (e.message ?: e.javaClass.simpleName))
-            }
-        } else {
-            cancelNotifs(ctx)
-            LockWallpaper.update(ctx)
+        try {
+            notifyNow(ctx)
+        } catch (e: Throwable) {
+            Store.setLockStatus(ctx, "오류로 표시하지 못했어요: " + (e.message ?: e.javaClass.simpleName))
         }
-    }
-
-    /** 설정 화면 버튼용(백그라운드 스레드에서 호출) */
-    fun applyNow(ctx: Context) {
-        if (!Store.lockOn(ctx)) { update(ctx); return }
-        if (Store.lockStyle(ctx) == 1) update(ctx) else { cancelNotifs(ctx); LockWallpaper.applyNow(ctx, true) }
     }
 
     private fun notifyNow(ctx: Context) {
@@ -168,7 +157,7 @@ object LockScreen {
     /** 설정 화면에 보여 줄 점검 결과 */
     fun diagnose(ctx: Context): String {
         val sb = StringBuilder()
-        if (Store.lockStyle(ctx) == 1) {
+        if (Store.lockCard(ctx)) {
             val nmc = NotificationManagerCompat.from(ctx)
             sb.append("앱 알림 권한: ").append(if (nmc.areNotificationsEnabled()) "허용" else "꺼짐(폰 설정에서 허용 필요)").append('\n')
             val ch = ctx.getSystemService(NotificationManager::class.java).getNotificationChannel(CH)
@@ -179,8 +168,12 @@ object LockScreen {
                     else -> "켜짐"
                 }).append('\n')
         }
-        val st = Store.lockStatus(ctx)
-        sb.append("마지막 결과: ").append(if (st.isEmpty()) "아직 실행 전" else st)
+        if (Store.lockCard(ctx)) {
+            val st = Store.lockStatus(ctx)
+            sb.append("마지막 결과: ").append(if (st.isEmpty()) "아직 실행 전" else st)
+        } else {
+            sb.append("알림 카드는 꺼져 있어요. 잠금 화면에는 위젯으로 보여요.")
+        }
         return sb.toString()
     }
 }
@@ -232,6 +225,7 @@ class NabiWidget : AppWidgetProvider() {
             val ym = YearMonth.from(today).plusMonths(Store.widgetMonth(ctx).toLong())
             val (cal, tasks) = activeTasks(ctx)
 
+            rv.setImageViewBitmap(R.id.w_cat, CatFace.bitmap(96, Mood.level(tasks)))
             rv.setTextViewText(R.id.w_title, "${ym.year}년 ${ym.monthValue}월")
             rv.setOnClickPendingIntent(R.id.w_prev, selfPi(ctx, ACT_W_PREV, 1))
             rv.setOnClickPendingIntent(R.id.w_next, selfPi(ctx, ACT_W_NEXT, 2))

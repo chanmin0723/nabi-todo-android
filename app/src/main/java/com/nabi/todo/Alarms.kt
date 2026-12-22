@@ -109,6 +109,7 @@ object Scheduler {
                 val d = today.plusDays(off.toLong())
                 for (t in tasks) {
                     if (t.remind < 0 || t.time.isEmpty() || !t.occursOn(d) || t.isDone(d)) continue
+                    if (!t.isRep() && t.date != d.toString()) continue // 여러 날 일정은 시작하는 날에만 알람
                     val lt = try {
                         LocalTime.parse(t.time)
                     } catch (e: Exception) {
@@ -138,6 +139,7 @@ object Scheduler {
         // 할 일이 바뀔 때마다 홈 위젯과 잠금 화면 알림도 같이 갱신
         NabiWidget.refresh(ctx)
         NabiWeekWidget.refresh(ctx)
+        NabiTodayWidget.refresh(ctx)
         LockScreen.update(ctx)
     }
 
@@ -240,7 +242,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 .putExtra("cid", cid).putExtra("taskId", taskId).putExtra("date", ds).putExtra("notifId", code)
             return PendingIntent.getBroadcast(ctx, rc, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
-        val text = if (t.time.isNotEmpty()) "${t.time} · ${t.title}" else t.title
+        val text = if (t.time.isNotEmpty()) "${fmtTimeKo(t.time)} · ${t.title}" else t.title
         val n = NotificationCompat.Builder(ctx, CH_ALARM)
             .setSmallIcon(R.drawable.ic_notif)
             .setContentTitle("할 시간이에요")

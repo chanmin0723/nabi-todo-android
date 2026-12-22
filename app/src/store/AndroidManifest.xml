@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- Play 정책: USE_EXACT_ALARM 대신 사용자가 허용하는 SCHEDULE_EXACT_ALARM을 사용 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 스토어 버전은 잠금 화면 배경을 바꾸지 않으므로 배경화면 권한을 쓰지 않음 -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" tools:node="remove" />
 </manifest>
