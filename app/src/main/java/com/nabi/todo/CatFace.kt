@@ -9,10 +9,10 @@ import android.graphics.RectF
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
-import java.time.ChronoUnit
+import java.time.temporal.ChronoUnit
 import java.time.LocalDate
 import java.time.LocalTime
 
